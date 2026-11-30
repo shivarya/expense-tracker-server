@@ -144,6 +144,12 @@ function getTransactions($userId)
     // else -- Dashboard/Widget/Analytics/normal browsing here -- just not
     // when the user is specifically looking at "what made up this cap").
     $respectCapExclusions = !empty($_GET['respect_cap_exclusions']);
+    // Transfer-type rows (card bill payments, self transfers, payment reminders,
+    // card-EMI principal -- utils/nonSpendRules.php) aren't spending, so the list
+    // leaves them out unless asked: include_transfers=1, or a category or account
+    // filter, which should show everything in that category or account.
+    $hideTransfers = empty($_GET['include_transfers']) && empty($categoryIds) && !$categoryId && !$accountId;
+    $transferFilterSql = " AND t.category_id NOT IN (SELECT id FROM categories WHERE type = 'transfer')";
 
     if ((int)$limit <= 0) {
       Response::error('Invalid limit', 422);
@@ -193,6 +199,9 @@ function getTransactions($userId)
 
     if ($respectCapExclusions) {
       $sql .= " AND t.exclude_from_cap = 0";
+    }
+    if ($hideTransfers) {
+      $sql .= $transferFilterSql;
     }
     if ($startDate) {
       $sql .= " AND t.transaction_date >= ?";
@@ -271,6 +280,14 @@ function getTransactions($userId)
     }
     $countSQL .= " WHERE t.user_id = ? AND t.deleted_at IS NULL";
     $countSQL .= buildEffectiveDebitFilterSql('t', 't', $respectCapExclusions, $startDate, $endDate, $accountId, $categoryIds, $categoryId, $type, $keyword, $minAmount, $maxAmount, $groupId, $manualGroupId, $countParams);
+    $hiddenTransferCount = 0;
+    if ($hideTransfers) {
+      // Same filters, only the transfers left out, so a client can offer "Show N transfers".
+      $hiddenParams = $countParams;
+      $hiddenSQL = str_replace(" WHERE t.user_id = ? AND t.deleted_at IS NULL", " WHERE t.user_id = ? AND t.deleted_at IS NULL AND t.category_id IN (SELECT id FROM categories WHERE type = 'transfer')", $countSQL);
+      $hiddenTransferCount = (int)($db->fetchOne($hiddenSQL, $hiddenParams)['total_count'] ?? 0);
+      $countSQL .= $transferFilterSql;
+    }
     $totalCount = (int)($db->fetchOne($countSQL, $countParams)['total_count'] ?? 0);
 
     // Credit total (credits are never split, so no view needed).
@@ -281,6 +298,9 @@ function getTransactions($userId)
     }
     $creditSQL .= " WHERE t.user_id = ? AND t.deleted_at IS NULL AND t.transaction_type = 'credit'";
     $creditSQL .= buildEffectiveDebitFilterSql('t', 't', $respectCapExclusions, $startDate, $endDate, $accountId, $categoryIds, $categoryId, $type, $keyword, $minAmount, $maxAmount, $groupId, $manualGroupId, $creditParams);
+    if ($hideTransfers) {
+      $creditSQL .= $transferFilterSql; // received money from your own accounts isn't income
+    }
     $totalCredit = (float)($db->fetchOne($creditSQL, $creditParams)['total_credit'] ?? 0);
 
     // Gross debit spend per category, split-aware.
@@ -367,6 +387,7 @@ function getTransactions($userId)
       'total_debit' => $totalDebit,
       'total_credit' => round($totalCredit, 2),
       'total_count' => $totalCount,
+      'hidden_transfer_count' => $hiddenTransferCount,
     ];
 
     $byCategory = [];

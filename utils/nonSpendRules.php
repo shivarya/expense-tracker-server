@@ -1,0 +1,69 @@
+<?php
+/**
+ * Debits that are not spending of their own. They are filed under Transfer
+ * (category 17), which every spend total already leaves out and the
+ * transaction list hides by default, so each rupee of spending counts once.
+ *
+ * - Payment reminders: "Upcoming EMI installment scheduled via NACH". The bank
+ *   sends the real debit a day later, so recording the reminder too counted the
+ *   loan EMI twice.
+ * - Card EMI principal: when a card purchase is converted to EMI, the purchase is
+ *   already recorded in full, so the statement's conversion line and each monthly
+ *   principal instalment ("Principal Amount Amortization - <2/6>…") repeat it.
+ *   Interest, GST and processing fees are new costs and stay as spending.
+ *
+ * Pure functions on merchant + description text (the raw SMS isn't stored).
+ * Checks: php scripts/check_non_spend_rules.php
+ */
+final class NonSpendRules
+{
+    public const TRANSFER_CATEGORY_ID = 17;
+
+    /** A debit SMS or alert announcing a payment that hasn't happened yet. */
+    public static function isPaymentReminder(string $merchant, string $description): bool
+    {
+        $text = self::text($merchant, $description);
+        if (!preg_match('/\b(upcoming|scheduled|will be (auto[- ]?)?debited|to be debited|due (on|by)|pre[- ]?debit|reminder)\b/', $text)) {
+            return false;
+        }
+        // "…scheduled payment has been debited" is the real debit.
+        return !preg_match('/\b(has been|have been|was|is|got|successfully)\s+(auto[- ]?)?debited\b/', $text);
+    }
+
+    /**
+     * A credit-card statement line that repeats an EMI purchase already recorded:
+     * the conversion itself or a principal instalment. Interest, taxes and fees
+     * on the EMI are not matched. Card statements only: a bank-account line
+     * reading "loan EMI instalment" is a real loan payment.
+     */
+    public static function isCardEmiPrincipal(string $merchant, string $description): bool
+    {
+        $text = self::text($merchant, $description);
+        if (preg_match('/\b(interest|gst|igst|cgst|sgst|tax|fee|fees|charges?|processing)\b/', $text)) {
+            return false;
+        }
+        $emiContext = preg_match('/(amorti[sz]ation|\bemi\b|instal+ments?\b)/', $text) === 1;
+        $principalLike = preg_match('/(principal|amorti[sz]ation|instal+ments?\b|conver(ted|sion))/', $text) === 1;
+        return $emiContext && $principalLike;
+    }
+
+    /** Why a debit should be filed as Transfer, or null when it is real spending. */
+    public static function reason(string $merchant, string $description, string $transactionType, bool $fromCardStatement): ?string
+    {
+        if (strtolower($transactionType) !== 'debit') {
+            return null;
+        }
+        if (self::isPaymentReminder($merchant, $description)) {
+            return 'payment_reminder';
+        }
+        if ($fromCardStatement && self::isCardEmiPrincipal($merchant, $description)) {
+            return 'card_emi_principal';
+        }
+        return null;
+    }
+
+    private static function text(string $merchant, string $description): string
+    {
+        return strtolower(trim($merchant . ' ' . $description));
+    }
+}

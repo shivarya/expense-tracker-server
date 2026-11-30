@@ -6,6 +6,7 @@ require_once __DIR__ . '/../utils/azureOpenAI.php';
 require_once __DIR__ . '/../utils/transactionDuplicateDetector.php';
 require_once __DIR__ . '/../utils/categoryResolver.php';
 require_once __DIR__ . '/../utils/categoryLearning.php';
+require_once __DIR__ . '/../utils/nonSpendRules.php';
 require_once __DIR__ . '/../utils/merchantSubscriptionDetector.php';
 require_once __DIR__ . '/../utils/crossSourceMerger.php';
 require_once __DIR__ . '/../utils/paymentApps.php';
@@ -1655,6 +1656,15 @@ class SMSParserController {
 
     private function resolveCategoryId(int $userId, array $transaction): int
     {
+        // A reminder of a debit that hasn't happened yet ("Upcoming EMI scheduled via
+        // NACH") is not spending: the real debit arrives separately. Ahead of learned
+        // rules, which key on the merchant ("HDFC Bank Loan" -> Rent/EMI) and would
+        // count the EMI twice.
+        if (NonSpendRules::reason((string)($transaction['merchant'] ?? ''), (string)($transaction['description'] ?? ''),
+                (string)($transaction['transaction_type'] ?? ''), false) !== null) {
+            return NonSpendRules::TRANSFER_CATEGORY_ID;
+        }
+
         // Highest priority: user-provided learning from manual recategorization.
         $learnedCategoryId = CategoryLearning::resolveFromTransaction($this->db, $userId, $transaction);
         if ($learnedCategoryId !== null) {

@@ -8,6 +8,7 @@ require_once __DIR__ . '/../utils/fxConverter.php';
 require_once __DIR__ . '/../utils/transactionDuplicateDetector.php';
 require_once __DIR__ . '/../utils/categoryResolver.php';
 require_once __DIR__ . '/../utils/categoryLearning.php';
+require_once __DIR__ . '/../utils/nonSpendRules.php';
 require_once __DIR__ . '/../utils/merchantSubscriptionDetector.php';
 require_once __DIR__ . '/../utils/statementPasswordVault.php';
 
@@ -818,12 +819,16 @@ class StatementController
                 );
 
                 // Rules-first: a user's learned merchant→category correction
-                // beats the AI guess (mirrors the SMS parsing path).
-                $learnedCategoryId = CategoryLearning::resolveFromTransaction($this->db, $userId, [
-                    'merchant' => $normalizedMerchant,
-                    'description' => $normalizedDescription,
-                    'transaction_type' => $normalizedType,
-                ]);
+                // beats the AI guess (mirrors the SMS parsing path). Before both:
+                // a card-EMI conversion or principal instalment repeats a purchase
+                // already recorded, so it is a Transfer (utils/nonSpendRules.php).
+                $learnedCategoryId = NonSpendRules::reason($normalizedMerchant, $normalizedDescription, $normalizedType, true) !== null
+                    ? NonSpendRules::TRANSFER_CATEGORY_ID
+                    : CategoryLearning::resolveFromTransaction($this->db, $userId, [
+                        'merchant' => $normalizedMerchant,
+                        'description' => $normalizedDescription,
+                        'transaction_type' => $normalizedType,
+                    ]);
                 $resolvedCategoryId = $learnedCategoryId !== null
                     ? $learnedCategoryId
                     : (isset($txn['category_id']) ? (int)$txn['category_id'] : null);
@@ -1771,11 +1776,15 @@ class StatementController
 
                 // Rules-first: a user's learned merchant->category correction
                 // beats the AI guess (mirrors the credit-card statement path).
-                $learnedCategoryId = CategoryLearning::resolveFromTransaction($this->db, $userId, [
-                    'merchant' => $normalizedMerchant,
-                    'description' => $normalizedDescription,
-                    'transaction_type' => $normalizedType,
-                ]);
+                // Payment reminders first (utils/nonSpendRules.php); a bank-account
+                // "loan EMI instalment" line is a real payment, so no card-EMI rule here.
+                $learnedCategoryId = NonSpendRules::reason($normalizedMerchant, $normalizedDescription, $normalizedType, false) !== null
+                    ? NonSpendRules::TRANSFER_CATEGORY_ID
+                    : CategoryLearning::resolveFromTransaction($this->db, $userId, [
+                        'merchant' => $normalizedMerchant,
+                        'description' => $normalizedDescription,
+                        'transaction_type' => $normalizedType,
+                    ]);
                 $resolvedCategoryId = $learnedCategoryId !== null
                     ? $learnedCategoryId
                     : (isset($txn['category_id']) ? (int)$txn['category_id'] : null);
