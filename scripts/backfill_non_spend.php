@@ -10,7 +10,7 @@
  *   beside it is the only record of that payment, so it stays as spending.
  *
  * Dry run by default; --apply writes, after saving an undo file of
- * "id,old_category_id" lines next to this script's working directory.
+ * "id,old_category_id" lines in the home directory (never the web root).
  *
  *   php scripts/backfill_non_spend.php [--user=1] [--apply]
  */
@@ -96,7 +96,7 @@ if (!$apply) {
     exit(0);
 }
 
-$undoFile = getcwd() . '/backfill_non_spend_undo_' . date('Ymd_His') . '.csv';
+$undoFile = (getenv('HOME') ?: sys_get_temp_dir()) . '/backfill_non_spend_undo_' . date('Ymd_His') . '.csv';
 file_put_contents($undoFile, implode("\n", array_map(fn($c) => $c['id'] . ',' . $c['category_id'], $changes)) . "\n");
 foreach ($changes as $c) {
     $db->execute("UPDATE transactions SET category_id = ? WHERE id = ? AND user_id = ?",
