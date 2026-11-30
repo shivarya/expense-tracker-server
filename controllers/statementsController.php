@@ -821,7 +821,8 @@ class StatementController
                 // Rules-first: a user's learned merchant→category correction
                 // beats the AI guess (mirrors the SMS parsing path). Before both:
                 // a card-EMI conversion or principal instalment repeats a purchase
-                // already recorded, so it is a Transfer (utils/nonSpendRules.php).
+                // already recorded, and a bill payment arriving on the card is
+                // neither income nor spending: Transfer (utils/nonSpendRules.php).
                 $learnedCategoryId = NonSpendRules::reason($normalizedMerchant, $normalizedDescription, $normalizedType, true) !== null
                     ? NonSpendRules::TRANSFER_CATEGORY_ID
                     : CategoryLearning::resolveFromTransaction($this->db, $userId, [

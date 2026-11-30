@@ -47,10 +47,28 @@ final class NonSpendRules
         return $emiContext && $principalLike;
     }
 
-    /** Why a debit should be filed as Transfer, or null when it is real spending. */
+    /**
+     * A credit on a card that is the bill being paid ("Credit card bill payment
+     * received via BBPS"), not money back on a purchase. Its paying debit is
+     * already a Transfer, and it is not income.
+     */
+    public static function isCardBillPaymentCredit(string $merchant, string $description): bool
+    {
+        $text = self::text($merchant, $description);
+        if (preg_match('/\b(refund|refunded|cashback|reversal|reversed|chargeback)\b/', $text)) {
+            return false;
+        }
+        return preg_match('/(credit card bill|credit card payment|card bill payment|towards (your )?credit card|cc bill payment|card bill|payment received (on|towards))/', $text) === 1;
+    }
+
+    /** Why a row should be filed as Transfer, or null when it is real spending or income. */
     public static function reason(string $merchant, string $description, string $transactionType, bool $fromCardStatement): ?string
     {
-        if (strtolower($transactionType) !== 'debit') {
+        $type = strtolower($transactionType);
+        if ($type === 'credit') {
+            return $fromCardStatement && self::isCardBillPaymentCredit($merchant, $description) ? 'card_bill_payment' : null;
+        }
+        if ($type !== 'debit') {
             return null;
         }
         if (self::isPaymentReminder($merchant, $description)) {

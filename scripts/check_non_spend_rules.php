@@ -53,5 +53,16 @@ check('card purchase stays spend', $spend('Electronics Store', 'Card purchase at
 check('insurance premium stays spend', $spend('Health Insurer', 'Health insurance premium payment', true));
 check('card EMI rule off outside card statements', $spend('Bank', 'Loan installment debited for home loan', false));
 
+// --- Card bill payment arriving on the card (card statements) ----------------
+$billCredit = fn($m, $d, $card = true) => NonSpendRules::reason($m, $d, 'credit', $card) === 'card_bill_payment';
+check('BBPS bill payment received', $billCredit('BBPS Payment', 'Credit card bill payment received via BBPS'));
+check('BBPS credit card bill payment', $billCredit('BBPS payment', 'BBPS credit card bill payment received'));
+check('payment received on card', $billCredit('Bank Credit Card Payment', 'Payment received on bank credit card'));
+check('card refund is not a bill payment', !$billCredit('Bank Credit Card', 'Refund/credit to bank credit card'));
+check('cashback is not a bill payment', !$billCredit('Online Shop', 'Cashback credited on credit card payment'));
+check('merchant refund is not a bill payment', !$billCredit('Online Shop', 'Refund for returned order'));
+check('salary credit is untouched', NonSpendRules::reason('Employer', 'Salary/NEFT credit', 'credit', false) === null);
+check('bill-payment credit rule off outside card statements', !$billCredit('BBPS Payment', 'Credit card bill payment received via BBPS', false));
+
 echo $failures === 0 ? "\nAll checks passed.\n" : "\n{$failures} check(s) FAILED.\n";
 exit($failures === 0 ? 0 : 1);
