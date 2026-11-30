@@ -18,6 +18,15 @@ class ExpenseAnalyticsController {
             $groupId = isset($_GET['group_id']) ? (int)$_GET['group_id'] : null;
 
             $startDate = $this->getStartDate($period);
+            // Monthly trends cover whole calendar months, and always last month
+            // too, so the app's "vs last month" (last two trend points) compares
+            // two real months. Totals and categories stay within $startDate: with
+            // period=1m the trend used to start on e.g. 30 Oct, and two days of
+            // October against a whole November read as "+2390%".
+            $trendStart = min(
+                substr($startDate, 0, 7) . '-01',
+                (new DateTime('first day of last month'))->format('Y-m-d')
+            );
 
             $db = getDB();
             $pdo = $db->getConnection();
@@ -42,7 +51,7 @@ class ExpenseAnalyticsController {
             //    Transfer-type categories (e.g. a credit card bill payment) since
             //    those settle debt already counted via the card's own line items --
             //    counting the payment too would double-count the same spend.
-            $debitParams = [$userId, $startDate];
+            $debitParams = [$userId, $trendStart];
             $debitSql = "SELECT t.id, t.account_id, t.category_id, t.amount, t.transaction_date
                          FROM transactions t
                          JOIN categories c ON c.id = t.category_id
@@ -58,6 +67,7 @@ class ExpenseAnalyticsController {
 
             // 2) Build effective debit lines (split-aware).
             $effectiveLines = [];
+            $grossExpenses = 0.0;
             $debitByMonth = [];
             $categoryStats = [];
 
@@ -91,6 +101,7 @@ class ExpenseAnalyticsController {
                 $txnId = (int)$txn['id'];
                 $month = $this->extractMonth($txn['transaction_date']);
 
+                $inRange = substr((string)$txn['transaction_date'], 0, 10) >= $startDate;
                 $splitLines = $splitByParent[$txnId] ?? [];
                 if (!empty($splitLines)) {
                     foreach ($splitLines as $line) {
@@ -98,6 +109,7 @@ class ExpenseAnalyticsController {
                             'category_id' => $line['category_id'],
                             'amount' => $line['amount'],
                             'month' => $month,
+                            'in_range' => $inRange,
                         ];
                     }
                 } else {
@@ -105,6 +117,7 @@ class ExpenseAnalyticsController {
                         'category_id' => (int)$txn['category_id'],
                         'amount' => round((float)$txn['amount'], 2),
                         'month' => $month,
+                        'in_range' => $inRange,
                     ];
                 }
             }
@@ -114,29 +127,30 @@ class ExpenseAnalyticsController {
                 $amount = round((float)$line['amount'], 2);
                 $month = $line['month'];
 
+                if (!isset($debitByMonth[$month])) {
+                    $debitByMonth[$month] = 0.0;
+                }
+                $debitByMonth[$month] += $amount;
+
+                if (!$line['in_range']) {
+                    continue; // trend only
+                }
                 if (!isset($categoryStats[$categoryId])) {
                     $categoryStats[$categoryId] = [
                         'amount' => 0.0,
                         'transaction_count' => 0,
                     ];
                 }
-
                 $categoryStats[$categoryId]['amount'] += $amount;
                 $categoryStats[$categoryId]['transaction_count'] += 1;
-
-                if (!isset($debitByMonth[$month])) {
-                    $debitByMonth[$month] = 0.0;
-                }
-                $debitByMonth[$month] += $amount;
+                $grossExpenses += $amount;
             }
-
-            $grossExpenses = array_sum($debitByMonth);
 
             // 3) Subtract allocated refunds in the refund month,
             //    targeted by linked expense transaction category/group.
             $refundOffsets = 0.0;
             if ($hasRefundAllocations) {
-                $refundParams = [$userId, $userId, $userId, $startDate];
+                $refundParams = [$userId, $userId, $userId, $trendStart];
                 $refundSql = "SELECT a.amount,
                                      e.category_id as expense_category_id,
                                      r.transaction_date as refund_transaction_date
@@ -162,12 +176,15 @@ class ExpenseAnalyticsController {
                     $refundMonth = $this->extractMonth($row['refund_transaction_date']);
                     $expenseCategoryId = (int)$row['expense_category_id'];
 
-                    $refundOffsets += $amount;
-
                     if (!isset($debitByMonth[$refundMonth])) {
                         $debitByMonth[$refundMonth] = 0.0;
                     }
                     $debitByMonth[$refundMonth] -= $amount;
+
+                    if (substr((string)$row['refund_transaction_date'], 0, 10) < $startDate) {
+                        continue; // trend only
+                    }
+                    $refundOffsets += $amount;
 
                     if (!isset($categoryStats[$expenseCategoryId])) {
                         $categoryStats[$expenseCategoryId] = [
@@ -181,26 +198,32 @@ class ExpenseAnalyticsController {
 
             $netExpenses = $grossExpenses - $refundOffsets;
 
-            // 4) Total income in scope (group-aware, existing behavior).
+            // 4) Total income in scope (group-aware). Transfer-type credits (a card
+            //    bill payment arriving on the card, money from your own account)
+            //    aren't income, just as Transfer debits aren't spending.
             $incomeParams = [$userId, $startDate];
             $incomeSql = "SELECT COALESCE(SUM(t.amount), 0) as total_income
                           FROM transactions t
+                          JOIN categories c ON c.id = t.category_id
                           WHERE t.user_id = ?
                             AND t.transaction_date >= ?
-                            AND t.transaction_type = 'credit'";
+                            AND t.transaction_type = 'credit'
+                            AND c.type != 'transfer'";
             $incomeSql .= $this->buildTxnStateClause('t', $hasDeletedAt, $hasStatus);
             $incomeSql .= buildGroupFilterSql($groupId, $incomeParams, 't');
             $totalIncome = (float)($db->fetchOne($incomeSql, $incomeParams)['total_income'] ?? 0);
 
             // 5) Monthly credit trends.
             $creditByMonth = [];
-            $monthlyCreditParams = [$userId, $startDate];
+            $monthlyCreditParams = [$userId, $trendStart];
             $monthlyCreditSql = "SELECT DATE_FORMAT(t.transaction_date, '%Y-%m') as month,
                                         COALESCE(SUM(t.amount), 0) as amount
                                  FROM transactions t
+                                 JOIN categories c ON c.id = t.category_id
                                  WHERE t.user_id = ?
                                    AND t.transaction_date >= ?
-                                   AND t.transaction_type = 'credit'";
+                                   AND t.transaction_type = 'credit'
+                                   AND c.type != 'transfer'";
             $monthlyCreditSql .= $this->buildTxnStateClause('t', $hasDeletedAt, $hasStatus);
             $monthlyCreditSql .= buildGroupFilterSql($groupId, $monthlyCreditParams, 't');
             $monthlyCreditSql .= " GROUP BY DATE_FORMAT(t.transaction_date, '%Y-%m')

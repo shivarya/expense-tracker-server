@@ -1741,19 +1741,25 @@ class SMSParserController {
     }
 
     /**
-     * Detect a debit that pays down the user's own credit card bill (autopay,
-     * NACH/e-mandate, or a manual "credit card bill payment" transfer). This is
-     * distinct from a plain card purchase — it's money settling debt that was
-     * already counted as spend when the card's own line items were recorded.
+     * Detect a credit card bill payment: the debit from the bank account that
+     * pays it (autopay, NACH/e-mandate, a manual "credit card bill payment"), or
+     * the credit on the card that receives it ("Payment received towards RBL
+     * Bank credit card bill"). Either side only settles debt already counted as
+     * spend when the card's own line items were recorded, so it is a Transfer.
      */
     private function looksLikeCreditCardBillPayment(array $transaction): bool
     {
-        if (($transaction['transaction_type'] ?? '') !== 'debit') {
+        $type = $transaction['transaction_type'] ?? '';
+        if ($type !== 'debit' && $type !== 'credit') {
             return false;
         }
 
         $haystack = strtolower(trim(($transaction['merchant'] ?? '') . ' ' . ($transaction['description'] ?? '')));
         if ($haystack === '') {
+            return false;
+        }
+        // On the card side, money back on a purchase is not a bill payment.
+        if ($type === 'credit' && preg_match('/\b(refund|refunded|cashback|reversal|reversed|chargeback)\b/', $haystack)) {
             return false;
         }
 
@@ -1769,7 +1775,8 @@ class SMSParserController {
         }
 
         // Generic combo: mentions "credit card" alongside payment/bill/due wording.
-        if (str_contains($haystack, 'credit card')
+        // Debits only: a credit needs the explicit wording above.
+        if ($type === 'debit' && str_contains($haystack, 'credit card')
             && (str_contains($haystack, 'payment') || str_contains($haystack, 'bill') || str_contains($haystack, 'due'))) {
             return true;
         }

@@ -298,9 +298,9 @@ function getTransactions($userId)
     }
     $creditSQL .= " WHERE t.user_id = ? AND t.deleted_at IS NULL AND t.transaction_type = 'credit'";
     $creditSQL .= buildEffectiveDebitFilterSql('t', 't', $respectCapExclusions, $startDate, $endDate, $accountId, $categoryIds, $categoryId, $type, $keyword, $minAmount, $maxAmount, $groupId, $manualGroupId, $creditParams);
-    if ($hideTransfers) {
-      $creditSQL .= $transferFilterSql; // received money from your own accounts isn't income
-    }
+    // Transfer credits (a card bill payment arriving on the card, money from your own
+    // account) are never income, whether or not the rows are shown.
+    $creditSQL .= $transferFilterSql;
     $totalCredit = (float)($db->fetchOne($creditSQL, $creditParams)['total_credit'] ?? 0);
 
     // Gross debit spend per category, split-aware.

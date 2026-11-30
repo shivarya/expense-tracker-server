@@ -76,12 +76,15 @@ function getAccountDetails($userId, $accountId)
     // Get monthly spending summary
     $monthlySummary = $db->fetchAll(
       "SELECT 
-         DATE_FORMAT(transaction_date, '%Y-%m') as month,
-         SUM(CASE WHEN transaction_type = 'debit' THEN amount ELSE 0 END) as debit,
-         SUM(CASE WHEN transaction_type = 'credit' THEN amount ELSE 0 END) as credit
-       FROM transactions
-       WHERE account_id = ? 
-         AND transaction_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
+         DATE_FORMAT(t.transaction_date, '%Y-%m') as month,
+         SUM(CASE WHEN t.transaction_type = 'debit' THEN t.amount ELSE 0 END) as debit,
+         SUM(CASE WHEN t.transaction_type = 'credit' THEN t.amount ELSE 0 END) as credit
+       FROM transactions t
+       JOIN categories c ON c.id = t.category_id
+       WHERE t.account_id = ? 
+         AND t.deleted_at IS NULL
+         AND c.type != 'transfer'
+         AND t.transaction_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
        GROUP BY month
        ORDER BY month DESC",
       [$accountId]

@@ -30,13 +30,16 @@ function getWidgetSummary($userId)
 
     // Income + transaction count come straight from transactions -- credits
     // are never split, and "how many transactions" is a distinct concept from
-    // the per-category spend breakdown below.
+    // the per-category spend breakdown below. Transfer-type rows (card bill
+    // payments, money between your own accounts) are neither income nor spending.
     $monthTotalsStmt = $db->prepare(
       "SELECT
           SUM(CASE WHEN t.transaction_type = 'credit' THEN t.amount ELSE 0 END) AS month_income,
           SUM(CASE WHEN t.transaction_type = 'debit' THEN 1 ELSE 0 END) AS transaction_count
        FROM transactions t
+       JOIN categories c ON c.id = t.category_id
        WHERE t.user_id = :user_id
+         AND c.type != 'transfer'
          AND t.transaction_date >= :month_start
          AND t.transaction_date < :next_month_start
          {$deletedClause}
