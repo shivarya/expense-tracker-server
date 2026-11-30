@@ -718,6 +718,14 @@ class SMSParserController {
                 $transaction['description'] = $this->resolveTransactionDescription($transaction);
                 $transaction['upi_ref'] = UpiRef::extract($transaction['reference_number'] ?? null, $transaction['source_text'] ?? null);
 
+                // A reminder of a debit that hasn't happened yet ("Upcoming EMI scheduled via NACH")
+                // isn't a transaction: the real debit is reported when it happens.
+                if ($this->isPaymentReminder($transaction)) {
+                    $skippedCount++;
+                    $processedCount++;
+                    continue;
+                }
+
                 // One report at a time per user from the twin lookup to the insert (see acquireCrossSourceLock).
                 $locked = $this->acquireCrossSourceLock($userId);
                 try {
@@ -1114,6 +1122,22 @@ class SMSParserController {
                 'saved' => false,
                 'duplicate' => true,
                 'merged_into' => (int)$twin['row']['id'],
+                'saved_transactions' => 0,
+                'saved_debit_count' => 0,
+                'saved_credit_count' => 0,
+                'saved_debit_amount' => 0,
+                'saved_credit_amount' => 0,
+                'transaction' => $transaction
+            ]);
+            return;
+        }
+
+        if ($this->isPaymentReminder($transaction)) {
+            Response::success([
+                'message' => 'Payment reminder skipped',
+                'processed' => true,
+                'saved' => false,
+                'reminder' => true,
                 'saved_transactions' => 0,
                 'saved_debit_count' => 0,
                 'saved_credit_count' => 0,
@@ -1652,6 +1676,13 @@ class SMSParserController {
             }
         }
         return $this->ownerNames[$userId];
+    }
+
+    /** A debit reminder (utils/nonSpendRules.php): never stored; the real debit is. */
+    private function isPaymentReminder(array $transaction): bool
+    {
+        return strtolower((string)($transaction['transaction_type'] ?? '')) === 'debit'
+            && NonSpendRules::isPaymentReminder((string)($transaction['merchant'] ?? ''), (string)($transaction['description'] ?? ''));
     }
 
     private function resolveCategoryId(int $userId, array $transaction): int

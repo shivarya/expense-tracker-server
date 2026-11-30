@@ -1,13 +1,13 @@
 <?php
 /**
- * Debits that are not spending of their own. They are filed under Transfer
- * (category 17), which every spend total already leaves out and the
- * transaction list hides by default, so each rupee of spending counts once.
+ * Debits that are not spending of their own, so each rupee counts once.
  *
  * - Payment reminders: "Upcoming EMI installment scheduled via NACH". The bank
  *   sends the real debit a day later, so recording the reminder too counted the
- *   loan EMI twice.
- * - Card EMI principal: when a card purchase is converted to EMI, the purchase is
+ *   loan EMI twice. The SMS/alert paths don't store them at all
+ *   (SMSParserController::isPaymentReminder); anywhere else they are a Transfer.
+ * - Card EMI principal (filed under Transfer, which every spend total leaves out
+ *   and the transaction list hides by default): when a card purchase is converted to EMI, the purchase is
  *   already recorded in full, so the statement's conversion line and each monthly
  *   principal instalment ("Principal Amount Amortization - <2/6>…") repeat it.
  *   Interest, GST and processing fees are new costs and stay as spending.
